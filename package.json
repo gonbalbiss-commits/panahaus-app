@@ -1,0 +1,12 @@
+{
+  "name": "panahaus-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "PanaHaus para PC (Windows y Linux)",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
