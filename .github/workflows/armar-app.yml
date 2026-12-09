@@ -1,0 +1,59 @@
+# Arma la app de PanaHaus para Windows y Linux en los servidores de GitHub
+# y la publica en "Releases" (de ahí se descarga y de ahí se actualiza sola).
+# Se corre a mano: pestaña Actions → "Armar la app de PC" → Run workflow.
+name: Armar la app de PC
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  armar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+          - platform: ubuntu-22.04
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Herramientas de Linux
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Instalar Tauri
+        run: npm install
+
+      - name: Íconos
+        run: npx tauri icon app-icon.png
+
+      - name: Armar y publicar
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: 'PanaHaus v__VERSION__'
+          releaseBody: |
+            Windows: bajá el archivo que termina en "-setup.exe" e instalalo.
+            Linux: bajá el ".AppImage" (se actualiza solo) o el ".deb".
+          releaseDraft: false
+          prerelease: false
