@@ -1,26 +1,29 @@
-// PanaHaus para PC (Windows y Linux).
-// Es una ventana propia que abre PanaHaus de Railway. No depende de Chrome ni de otro navegador:
-// en Windows usa WebView2 (viene con Windows) y en Linux WebKitGTK.
+// PanaHaus para Windows (Tauri, usa el motor de Edge que ya trae Windows).
+//
+// Al abrir muestra una pantalla propia que se fija si PanaHaus responde:
+// - si responde, entra directo;
+// - si no (sin internet o servidor reiniciando), muestra el minijuego y reintenta solo.
 //
 // Seguridad:
-// - La ventana SOLO puede mostrar tu PanaHaus. Cualquier otro link se abre afuera, en el navegador.
-// - La página no tiene ningún acceso a la compu (archivos, comandos): no se le da ningún permiso de Tauri.
-// - El programa se actualiza solo, y cada actualización tiene que venir firmada con tu clave.
+// - La ventana SOLO puede mostrar tu PanaHaus y sus pantallas propias. Cualquier otro link se abre en el navegador.
+// - La página no tiene ningún acceso a la compu (no se le da ningún permiso de Tauri).
+// - Cada actualización tiene que venir firmada con tu clave: si no, se descarta.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use std::time::Duration;
+use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
-// Dirección de tu PanaHaus. Si algún día cambia, se cambia acá y se saca una versión nueva.
-const HOME: &str = "https://panahaus-production.up.railway.app/";
 const HOST: &str = "panahaus-production.up.railway.app";
+// Dirección de las pantallas propias de la app (las que vienen adentro del programa).
+const LOCAL: &str = "http://tauri.localhost/";
 
 // Se corre en cada página antes que nada:
-// - avisa a PanaHaus que está en la app de PC (para no ofrecer instalar la app web, etc.);
+// - avisa a PanaHaus que está en la app de PC;
 // - los links a otros sitios (YouTube, Tenor…) se mandan al navegador en vez de abrirse adentro.
 const INIT_SCRIPT: &str = r#"
 (() => {
   window.__PANAHAUS_DESKTOP = true;
-  const ext = href => { try { const u = new URL(href, location.href); return u.host !== location.host ? u.href : null; } catch { return null; } };
+  const ext = href => { try { const u = new URL(href, location.href); return u.host !== location.host && u.host !== 'panahaus-production.up.railway.app' ? u.href : null; } catch { return null; } };
   document.addEventListener('click', e => {
     const a = e.target && e.target.closest && e.target.closest('a[href]');
     const u = a && ext(a.getAttribute('href'));
@@ -30,6 +33,11 @@ const INIT_SCRIPT: &str = r#"
   window.open = (href, ...rest) => { const u = ext(href); if (u) { location.href = u; return null; } return open(href, ...rest); };
 })();
 "#;
+
+fn is_local(url: &Url) -> bool {
+    (url.scheme() == "http" || url.scheme() == "https") && url.host_str() == Some("tauri.localhost")
+        || url.scheme() == "tauri"
+}
 
 fn main() {
     tauri::Builder::default()
@@ -44,41 +52,20 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(HOME.parse().unwrap()))
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("PanaHaus")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(900.0, 600.0)
                 .initialization_script(INIT_SCRIPT)
                 .on_navigation(|url| {
-                    // Tu PanaHaus se abre adentro; todo lo demás, afuera en el navegador.
-                    let inside = url.scheme() == "https" && url.host_str() == Some(HOST);
+                    // Tu PanaHaus y las pantallas propias se abren adentro; todo lo demás, afuera.
+                    let inside = (url.scheme() == "https" && url.host_str() == Some(HOST)) || is_local(url) || url.scheme() == "about";
                     if !inside && (url.scheme() == "https" || url.scheme() == "http") {
                         let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
                     }
-                    inside || url.scheme() == "about"
+                    inside
                 })
                 .build()?;
-
-            // Linux: prender micrófono, cámara y llamadas en el motor web (vienen apagados).
-            #[cfg(target_os = "linux")]
-            {
-                let _ = window.with_webview(|webview| {
-                    use webkit2gtk::{PermissionRequestExt, SettingsExt, WebViewExt};
-                    let wv = webview.inner();
-                    if let Some(s) = wv.settings() {
-                        s.set_enable_webrtc(true);
-                        s.set_enable_media_stream(true);
-                        s.set_enable_mediasource(true);
-                    }
-                    // Solo puede cargar tu PanaHaus, así que se aceptan sus pedidos de micrófono y cámara.
-                    wv.connect_permission_request(|_, req| {
-                        req.allow();
-                        true
-                    });
-                });
-            }
-            #[cfg(not(target_os = "linux"))]
-            let _ = &window;
 
             // Busca una versión nueva del programa al abrir (en segundo plano).
             let handle = app.handle().clone();
@@ -91,12 +78,59 @@ fn main() {
         .expect("No se pudo abrir PanaHaus");
 }
 
-// Si hay una versión nueva (firmada con tu clave), la baja, la instala y reinicia la app.
-async fn check_update(app: tauri::AppHandle) -> tauri_plugin_updater::Result<()> {
+fn js(win: &tauri::WebviewWindow, code: &str) {
+    let _ = win.eval(&format!("try{{{}}}catch(e){{}}", code));
+}
+
+// Si hay una versión nueva (firmada con tu clave): muestra la pantalla de "Actualizando",
+// la baja mostrando el avance, cierra la app y recién ahí corre el instalador (así no choca con la app abierta).
+async fn check_update(app: tauri::AppHandle) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use tauri_plugin_updater::UpdaterExt;
-    if let Some(update) = app.updater()?.check().await? {
-        update.download_and_install(|_, _| {}, || {}).await?;
+    let Some(update) = app.updater()?.check().await? else { return Ok(()) };
+    let Some(win) = app.get_webview_window("main") else { return Ok(()) };
+
+    win.navigate(Url::parse(&format!("{LOCAL}update.html"))?)?;
+    tokio_sleep(900).await;
+    js(&win, &format!("setVersion({:?})", update.version));
+
+    let mut got: u64 = 0;
+    let w2 = win.clone();
+    // download() comprueba la firma: si no es tuya, da error y no se instala nada.
+    let bytes = update
+        .download(
+            move |chunk, total| {
+                got += chunk as u64;
+                if let Some(t) = total.filter(|t| *t > 0) {
+                    js(&w2, &format!("setProgress({})", (got * 95 / t).min(95)));
+                }
+            },
+            || {},
+        )
+        .await?;
+
+    js(&win, "setProgress(100); setStep('¡Listo! Instalando y reabriendo PanaHaus…')");
+    tokio_sleep(2200).await;
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let path = std::env::temp_dir().join("PanaHaus-actualizacion.exe");
+        std::fs::write(&path, &bytes)?;
+        // Espera 2 segundos a que la app termine de cerrarse y corre el instalador (sin preguntas, y la vuelve a abrir).
+        std::process::Command::new("cmd")
+            .raw_arg(format!("/C ping 127.0.0.1 -n 3 >nul & \"{}\" /P /R", path.display()))
+            .creation_flags(0x0800_0000) // sin ventana negra
+            .spawn()?;
+        app.exit(0);
+    }
+    #[cfg(not(windows))]
+    {
+        update.install(bytes)?;
         app.restart();
     }
     Ok(())
+}
+
+async fn tokio_sleep(ms: u64) {
+    tauri::async_runtime::spawn_blocking(move || std::thread::sleep(Duration::from_millis(ms))).await.ok();
 }
