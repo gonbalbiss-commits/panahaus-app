@@ -106,12 +106,12 @@ app.whenReady().then(() => {
   autoUpdater.on('download-progress', p => say('setProgress(' + Math.min(95, Math.round(p.percent || 0)) + ')'));
   autoUpdater.on('update-downloaded', info => {
     log('descargada ' + (info && info.version) + ', instalando');
-    say("setProgress(100); setStep('¡Listo! Reabriendo PanaHaus…')");
+    say('setProgress(100); restarting()');
     setTimeout(() => {
       // Igual que en Windows: soltar el "ya está abierta" antes de reabrir, así la versión nueva no se cierra al arrancar.
       try { app.releaseSingleInstanceLock(); } catch {}
       autoUpdater.quitAndInstall(true, true);
-    }, 2200);
+    }, 5200);
   });
   autoUpdater.on('error', err => {
     log('error: ' + (err && (err.stack || err.message) || err));

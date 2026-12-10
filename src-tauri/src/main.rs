@@ -58,6 +58,8 @@ fn main() {
                 .title("PanaHaus")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(900.0, 600.0)
+                // Sin esto, Windows se queda con el "arrastrar y soltar" para archivos y en PanaHaus no se pueden mover canales ni secciones.
+                .disable_drag_drop_handler()
                 .initialization_script(&init)
                 .on_navigation(|url| {
                     // Tu PanaHaus y las pantallas propias se abren adentro; todo lo demás, afuera.
@@ -110,8 +112,8 @@ async fn check_update(app: tauri::AppHandle) -> Result<(), Box<dyn std::error::E
         )
         .await?;
 
-    js(&win, "setProgress(100); setStep('¡Listo! Instalando y reabriendo PanaHaus…')");
-    tokio_sleep(2200).await;
+    js(&win, "setProgress(100); restarting()");
+    tokio_sleep(5200).await;
 
     #[cfg(windows)]
     {
