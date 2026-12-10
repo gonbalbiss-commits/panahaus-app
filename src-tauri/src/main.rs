@@ -20,6 +20,28 @@ const LOCAL: &str = "http://tauri.localhost/";
 // Se corre en cada página antes que nada:
 // - avisa a PanaHaus que está en la app de PC;
 // - los links a otros sitios (YouTube, Tenor…) se mandan al navegador en vez de abrirse adentro.
+#[cfg(windows)]
+const UPDATE_PS1: &str = r#"
+param([int]$AppPid, [string]$Setup)
+$log = Join-Path $env:TEMP 'PanaHaus-actualizacion.log'
+function L($m) { Add-Content -Path $log -Value ((Get-Date -Format s) + ' ' + $m) }
+L "esperando que cierre PanaHaus (pid $AppPid)"
+try { Wait-Process -Id $AppPid -Timeout 30 -ErrorAction Stop } catch {}
+$t = 0
+while ((Get-Process -Name PanaHaus -ErrorAction SilentlyContinue) -and $t -lt 30) { Start-Sleep 1; $t++ }
+Get-Process -Name PanaHaus -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep 2
+L 'instalando'
+$p = Start-Process -FilePath $Setup -ArgumentList '/P','/R' -Wait -PassThru
+L ("resultado " + $p.ExitCode)
+if ($p.ExitCode -ne 0) {
+  Start-Sleep 3
+  L 'reintentando con el instalador visible'
+  $p = Start-Process -FilePath $Setup -ArgumentList '/R' -Wait -PassThru
+  L ("resultado " + $p.ExitCode)
+}
+"#;
+
 const INIT_SCRIPT: &str = r#"
 (() => {
   window.__PANAHAUS_DESKTOP = true;
@@ -120,9 +142,16 @@ async fn check_update(app: tauri::AppHandle) -> Result<(), Box<dyn std::error::E
         use std::os::windows::process::CommandExt;
         let path = std::env::temp_dir().join("PanaHaus-actualizacion.exe");
         std::fs::write(&path, &bytes)?;
-        // Espera 2 segundos a que la app termine de cerrarse y corre el instalador (sin preguntas, y la vuelve a abrir).
-        std::process::Command::new("cmd")
-            .raw_arg(format!("/C ping 127.0.0.1 -n 3 >nul & \"{}\" /P /R", path.display()))
+        // En vez de esperar 2 segundos fijos, un ayudante espera a que PanaHaus esté cerrada DEL TODO
+        // (este proceso y cualquier PanaHaus.exe), recién ahí instala y la reabre. Si falla, reintenta una vez
+        // mostrando el instalador. Todo queda anotado en %TEMP%\PanaHaus-actualizacion.log.
+        let script = std::env::temp_dir().join("PanaHaus-actualizacion.ps1");
+        std::fs::write(&script, UPDATE_PS1)?;
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+            .arg(&script)
+            .arg(std::process::id().to_string())
+            .arg(&path)
             .creation_flags(0x0800_0000) // sin ventana negra
             .spawn()?;
         app.exit(0);
