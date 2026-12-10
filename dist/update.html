@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Actualizando PanaHaus</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #16112b; color: #EEEDFE; font: 15px system-ui, "Segoe UI", sans-serif; }
+  .wrap { min-height: 100%; display: grid; place-items: center; padding: 20px; box-sizing: border-box; }
+  .card { width: min(720px, 100%); background: #26215C; border-radius: 16px; padding: 18px; box-sizing: border-box; }
+  .title { font-size: 17px; font-weight: 600; }
+  .sub { font-size: 13px; color: #AFA9EC; margin-bottom: 12px; }
+  canvas { width: 100%; display: block; border-radius: 10px; background: #3C3489; cursor: pointer; }
+  .bar { height: 10px; background: #3C3489; border-radius: 6px; margin-top: 12px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: #5DCAA5; border-radius: 6px; transition: width .3s; }
+  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 13px; color: #AFA9EC; gap: 8px; flex-wrap: wrap; }
+  .foot b { color: #EEEDFE; }
+  .paints { display: flex; gap: 6px; }
+  .paints button { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid #7F77DD; cursor: pointer; }
+</style></head>
+<body>
+<div class="wrap"><div class="card">
+  <div id="ttl" class="title">Actualizando PanaHaus</div>
+  <div id="step" class="sub">Bajando la versión nueva…</div>
+  <canvas id="cv"></canvas>
+  <div class="bar"><i id="bar"></i></div>
+  <div class="foot">
+    <span>Tocá la pantalla para tirar papelitos · Pintá la casa:</span>
+    <span id="paints" class="paints"></span>
+    <b id="pct">0%</b>
+  </div>
+</div></div>
+<script>
+  // La app llama a setProgress(0..100), setVersion("1.0.2") y setStep("texto").
+  const cv = document.getElementById('cv'), g = cv.getContext('2d'), W = 640, H = 280;
+  cv.width = W; cv.height = H;
+  const $ = id => document.getElementById(id);
+  const colors = ['#EEEDFE', '#F4C0D1', '#9FE1CB', '#FAC775', '#B5D4F4'];
+  let wall = colors[0], target = 0, p = 0, t = 0, conf = [], done = false;
+  window.setProgress = v => { target = Math.max(target, Math.min(100, Number(v) || 0)); };
+  window.setVersion = v => { $('ttl').textContent = 'Actualizando PanaHaus a la versión ' + v; };
+  window.setStep = s => { $('step').textContent = s; };
+  colors.forEach(c => { const b = document.createElement('button'); b.style.background = c; b.title = 'Pintar'; b.onclick = () => { wall = c; burst(W / 2, 150, 30); }; $('paints').append(b); });
+  function burst(x, y, n) { const pal = ['#5DCAA5', '#F4C0D1', '#FAC775', '#AFA9EC', '#85B7EB']; for (let i = 0; i < n; i++) conf.push({ x, y, vx: (Math.random() - .5) * 8, vy: -Math.random() * 7 - 2, r: Math.random() * 6, c: pal[i % pal.length], life: 90 }); }
+  cv.addEventListener('click', e => { const r = cv.getBoundingClientRect(); burst((e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height, 24); });
+  function draw() {
+    t++;
+    p += (target - p) * 0.08;
+    if (!done && target >= 100 && p > 99.5) { done = true; p = 100; burst(W / 2, 120, 80); }
+    $('bar').style.width = p.toFixed(0) + '%'; $('pct').textContent = p.toFixed(0) + '%';
+    g.clearRect(0, 0, W, H);
+    for (let i = 0; i < 25; i++) { g.fillStyle = 'rgba(206,203,246,' + (0.15 + 0.15 * Math.sin(t / 25 + i)) + ')'; g.fillRect((i * 113) % W, (i * 41) % 180, 2, 2); }
+    g.fillStyle = '#534AB7'; g.fillRect(0, H - 30, W, 30);
+    const cx = W / 2, base = H - 30, rows = 6, bw = 30, bh = 18, cols = 6;
+    const built = Math.floor(Math.min(1, p / 70) * rows * cols);
+    for (let i = 0; i < rows * cols; i++) {
+      const row = Math.floor(i / cols), col = i % cols;
+      const x = cx - (cols * bw) / 2 + col * bw + (row % 2 ? 4 : 0), y = base - (row + 1) * bh;
+      if (i < built) { g.fillStyle = wall; g.fillRect(x + 1, y + 1, bw - 2, bh - 2); }
+      else if (i === built && !done) { const fy = y - 60 + ((t * 3) % 60); g.fillStyle = wall; g.globalAlpha = .7; g.fillRect(x + 1, fy, bw - 2, bh - 2); g.globalAlpha = 1; }
+    }
+    if (p > 72) {
+      const k = Math.min(1, (p - 72) / 13);
+      g.fillStyle = '#F4C0D1'; g.beginPath(); g.moveTo(cx - 108, base - rows * bh); g.lineTo(cx, base - rows * bh - 70 * k); g.lineTo(cx + 108, base - rows * bh); g.closePath(); g.fill();
+    }
+    if (p > 85) {
+      g.fillStyle = '#7F77DD'; g.fillRect(cx - 14, base - 46, 28, 46);
+      g.fillStyle = (done || t % 40 < 30) ? '#FAC775' : '#854F0B';
+      g.fillRect(cx - 74, base - 80, 26, 22); g.fillRect(cx + 48, base - 80, 26, 22);
+    }
+    if (!done) {
+      const ax = cx + 150 + Math.sin(t / 10) * 6, ay = base - 150 + Math.cos(t / 14) * 4;
+      g.strokeStyle = '#B4B2A9'; g.lineWidth = 3; g.beginPath(); g.moveTo(ax, base); g.lineTo(ax, ay); g.lineTo(ax - 70, ay); g.stroke();
+      g.beginPath(); g.moveTo(ax - 70, ay); g.lineTo(ax - 70, ay + 20 + Math.sin(t / 6) * 4); g.stroke();
+      g.fillStyle = wall; g.fillRect(ax - 82, ay + 22 + Math.sin(t / 6) * 4, 24, 14);
+    }
+    for (const c of conf) { c.x += c.vx; c.y += c.vy; c.vy += .2; c.life--; g.save(); g.translate(c.x, c.y); g.rotate(t / 10 + c.r); g.globalAlpha = Math.max(0, c.life / 90); g.fillStyle = c.c; g.fillRect(-4, -2, 8, 4); g.restore(); }
+    conf = conf.filter(c => c.life > 0);
+    if (done) { g.textAlign = 'center'; g.fillStyle = '#EEEDFE'; g.font = '600 20px sans-serif'; g.fillText('¡Casa nueva!', cx, 44); }
+    requestAnimationFrame(draw);
+  }
+  draw();
+</script>
+</body></html>
