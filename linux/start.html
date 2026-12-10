@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PanaHaus</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #16112b; color: #EEEDFE; font: 15px system-ui, "Segoe UI", sans-serif; }
+  .wrap { min-height: 100%; display: grid; place-items: center; padding: 20px; box-sizing: border-box; }
+  .splash { text-align: center; }
+  .logo { width: 72px; height: 72px; margin: 0 auto 14px; animation: bob 1.6s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(-6px); } }
+  .card { width: min(720px, 100%); background: #26215C; border-radius: 16px; padding: 18px; box-sizing: border-box; }
+  .top { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #F09595; flex: none; }
+  .dot.ok { background: #5DCAA5; }
+  .title { font-size: 17px; font-weight: 600; }
+  .sub { font-size: 13px; color: #AFA9EC; }
+  button { background: transparent; color: #EEEDFE; border: 1px solid #7F77DD; border-radius: 10px; padding: 8px 14px; font: inherit; cursor: pointer; }
+  button:hover { background: #3C3489; }
+  canvas { width: 100%; display: block; border-radius: 10px; background: #3C3489; cursor: none; touch-action: none; }
+  .foot { display: flex; justify-content: space-between; margin-top: 10px; font-size: 13px; color: #AFA9EC; gap: 10px; flex-wrap: wrap; }
+  .foot b { color: #EEEDFE; }
+  .hidden { display: none !important; }
+</style></head>
+<body>
+<div class="wrap">
+  <!-- Mientras se fija si hay conexión -->
+  <div id="splash" class="splash">
+    <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><path d="M8 30 32 10l24 20" fill="#F4C0D1"/><rect x="14" y="30" width="36" height="24" fill="#EEEDFE"/><rect x="28" y="40" width="9" height="14" fill="#7F77DD"/><rect x="18" y="35" width="7" height="7" fill="#FAC775"/><rect x="40" y="35" width="7" height="7" fill="#FAC775"/></svg>
+    <div class="title">Abriendo PanaHaus…</div>
+  </div>
+  <!-- Sin conexión: minijuego mientras reintenta -->
+  <div id="off" class="card hidden">
+    <div class="top">
+      <div id="dot" class="dot"></div>
+      <div style="flex:1">
+        <div id="ttl" class="title">No se puede conectar con PanaHaus</div>
+        <div id="sub" class="sub">Revisá tu internet. Reintentando…</div>
+      </div>
+      <button id="retry">Reintentar</button>
+    </div>
+    <canvas id="game"></canvas>
+    <div class="foot">
+      <span>Mové la casita con el mouse o las flechas</span>
+      <span>Señales: <b id="score">0</b> · Récord: <b id="best">0</b> · Vidas: <b id="lives">3</b></span>
+    </div>
+  </div>
+</div>
+<script src="offline-game.js"></script>
+<script>
+  // Se fija si PanaHaus responde. Si responde, entra; si no, muestra el juego y reintenta cada 5 segundos.
+  const HOME = 'https://panahaus-production.up.railway.app/';
+  const $ = id => document.getElementById(id);
+  let game = null, wait = 5, timer = null, busy = false;
+  async function alive() {
+    try { const r = await fetch(HOME + 'api/ping', { cache: 'no-store', signal: AbortSignal.timeout(6000) }); return r.ok; }
+    catch { return false; }
+  }
+  async function check() {
+    if (busy) return;
+    busy = true;
+    $('sub').textContent = 'Probando conexión…';
+    const ok = await alive();
+    busy = false;
+    if (ok) {
+      if (game) {
+        game.won();
+        $('dot').classList.add('ok');
+        $('ttl').textContent = 'Conectado de nuevo';
+        $('sub').textContent = 'Entrando a PanaHaus…';
+        setTimeout(() => location.replace(HOME), 1800);
+      } else location.replace(HOME);
+      return;
+    }
+    if (!game) {
+      $('splash').classList.add('hidden');
+      $('off').classList.remove('hidden');
+      game = PanaGame.start($('game'), { onScore(s, b, l) { $('score').textContent = s; $('best').textContent = b; $('lives').textContent = l; } });
+    }
+    wait = 5;
+  }
+  setInterval(() => {
+    if (!game || busy) return;
+    wait--;
+    if (wait <= 0) check(); else $('sub').textContent = `Revisá tu internet. Reintentando en ${wait} s…`;
+  }, 1000);
+  $('retry').onclick = check;
+  check();
+</script>
+</body></html>

@@ -10,6 +10,8 @@ const { autoUpdater } = require('electron-updater');
 const HOME = 'https://panahaus-production.up.railway.app/';
 const HOST = 'panahaus-production.up.railway.app';
 const isOurs = u => { try { const x = new URL(u); return x.protocol === 'https:' && x.host === HOST; } catch { return false; } };
+const isLocal = u => { try { const x = new URL(u); return x.protocol === 'file:' && /\/(start|update)\.html$/.test(x.pathname); } catch { return false; } };
+let updating = false;
 const openOutside = u => { try { const x = new URL(u); if (x.protocol === 'https:' || x.protocol === 'http:') shell.openExternal(x.href); } catch {} };
 
 // Compartir pantalla en Linux nuevos (Wayland) usa el selector del sistema.
@@ -61,18 +63,35 @@ function createWindow() {
 
   // Links: tu PanaHaus adentro; todo lo demás, afuera en el navegador.
   win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => { if (!isOurs(url)) { e.preventDefault(); openOutside(url); } });
+  win.webContents.on('will-navigate', (e, url) => { if (!isOurs(url) && !isLocal(url)) { e.preventDefault(); openOutside(url); } });
   win.webContents.on('will-redirect', (e, url) => { if (!isOurs(url)) { e.preventDefault(); openOutside(url); } });
   win.webContents.on('will-attach-webview', e => e.preventDefault());
 
-  win.loadURL(HOME);
+  // Si PanaHaus no carga (sin internet o servidor reiniciando), vuelve a la pantalla propia con el minijuego.
+  const toStart = () => { if (!win.isDestroyed() && !updating) win.loadFile(path.join(__dirname, 'start.html')); };
+  win.webContents.on('did-fail-load', (e, code, desc, url, isMain) => { if (isMain && isOurs(url)) toStart(); });
+  win.webContents.on('did-navigate', (e, url, status) => { if (isOurs(url) && status >= 500) toStart(); });
+
+  // Abre primero la pantalla propia: se fija si PanaHaus responde y recién ahí entra.
+  win.loadFile(path.join(__dirname, 'start.html'));
 }
 
 app.whenReady().then(() => {
   createWindow();
   // Busca una versión nueva al abrir: la baja y se reinicia sola.
   autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on('update-downloaded', () => autoUpdater.quitAndInstall(true, true));
+  // Hay versión nueva: muestra la pantalla de "Actualizando" con el avance real de la descarga.
+  const say = code => { if (win && !win.isDestroyed()) win.webContents.executeJavaScript('try{' + code + '}catch(e){}').catch(() => {}); };
+  autoUpdater.on('update-available', info => {
+    updating = true;
+    win.loadFile(path.join(__dirname, 'update.html')).then(() => say('setVersion(' + JSON.stringify(String(info.version)) + ')')).catch(() => {});
+  });
+  autoUpdater.on('download-progress', p => say('setProgress(' + Math.min(95, Math.round(p.percent || 0)) + ')'));
+  autoUpdater.on('update-downloaded', () => {
+    say("setProgress(100); setStep('¡Listo! Reabriendo PanaHaus…')");
+    setTimeout(() => autoUpdater.quitAndInstall(true, true), 2200);
+  });
+  autoUpdater.on('error', () => { if (updating) { updating = false; win.loadFile(path.join(__dirname, 'start.html')); } });
   autoUpdater.checkForUpdates().catch(() => {});
 });
 app.on('window-all-closed', () => app.quit());

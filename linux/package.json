@@ -20,7 +20,7 @@
   "build": {
     "appId": "com.panahaus.app",
     "productName": "PanaHaus",
-    "files": ["main.js", "preload.js", "picker.html"],
+    "files": ["main.js", "preload.js", "picker.html", "start.html", "update.html", "offline-game.js"],
     "directories": { "output": "dist", "buildResources": "build" },
     "linux": {
       "target": ["AppImage"],
