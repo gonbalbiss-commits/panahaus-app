@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Compartir pantalla</title>
+<style>
+  body { margin: 0; padding: 16px; font: 14px system-ui, sans-serif; background: #16112b; color: #fff; }
+  h1 { font-size: 16px; margin: 0 0 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+  button.src { background: #241c45; border: 2px solid transparent; border-radius: 12px; padding: 8px; color: #fff; cursor: pointer; text-align: left; }
+  button.src:hover { border-color: #8b6cf0; }
+  button.src img { width: 100%; aspect-ratio: 16/9; object-fit: contain; background: #000; border-radius: 6px; display: block; margin-bottom: 6px; }
+  button.src span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .foot { margin-top: 14px; text-align: right; }
+  .foot button { background: #3a3160; color: #fff; border: 0; border-radius: 10px; padding: 8px 16px; cursor: pointer; }
+</style></head>
+<body>
+  <h1>¿Qué querés compartir?</h1>
+  <div class="grid" id="grid"></div>
+  <div class="foot"><button id="cancel">Cancelar</button></div>
+<script>
+  const params = new URLSearchParams(location.hash.slice(1));
+  const sources = JSON.parse(decodeURIComponent(params.get('s') || '[]'));
+  const grid = document.getElementById('grid');
+  const pick = id => { document.title = 'pick:' + id; };
+  for (const s of sources) {
+    const b = document.createElement('button'); b.className = 'src';
+    const img = document.createElement('img'); img.src = s.thumb; img.alt = '';
+    const t = document.createElement('span'); t.textContent = s.name;
+    b.append(img, t); b.onclick = () => pick(s.id); grid.append(b);
+  }
+  document.getElementById('cancel').onclick = () => pick('');
+</script>
+</body></html>

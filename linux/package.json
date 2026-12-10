@@ -1,0 +1,33 @@
+{
+  "name": "panahaus",
+  "productName": "PanaHaus",
+  "version": "1.0.0",
+  "description": "PanaHaus para Linux",
+  "author": "PanaHaus",
+  "homepage": "https://panahaus-production.up.railway.app/",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "armar": "electron-builder --linux AppImage --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.panahaus.app",
+    "productName": "PanaHaus",
+    "files": ["main.js", "preload.js", "picker.html"],
+    "directories": { "output": "dist", "buildResources": "build" },
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Network",
+      "icon": "build/icon.png",
+      "artifactName": "PanaHaus_${version}_x86_64.AppImage"
+    },
+    "publish": [{ "provider": "github", "owner": "gonbalbiss-commits", "repo": "panahaus-app", "releaseType": "release" }]
+  }
+}
