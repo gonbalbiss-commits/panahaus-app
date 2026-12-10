@@ -52,11 +52,13 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            // Versión de la app (se muestra en el menú de tu perfil).
+            let init = format!("window.__PANAHAUS_VERSION = {:?};{}", app.package_info().version.to_string(), INIT_SCRIPT);
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("PanaHaus")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(900.0, 600.0)
-                .initialization_script(INIT_SCRIPT)
+                .initialization_script(&init)
                 .on_navigation(|url| {
                     // Tu PanaHaus y las pantallas propias se abren adentro; todo lo demás, afuera.
                     let inside = (url.scheme() == "https" && url.host_str() == Some(HOST)) || is_local(url) || url.scheme() == "about";

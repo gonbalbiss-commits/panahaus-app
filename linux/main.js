@@ -3,8 +3,9 @@
 // - La ventana SOLO muestra tu PanaHaus; cualquier otro link se abre afuera, en el navegador.
 // - La página no tiene acceso a la compu (sin Node, aislada y en sandbox).
 // - Micrófono, cámara, pantalla y avisos se permiten solo a tu PanaHaus.
-const { app, BrowserWindow, shell, session, desktopCapturer } = require('electron');
+const { app, BrowserWindow, shell, session, desktopCapturer, ipcMain } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
 
 const HOME = 'https://panahaus-production.up.railway.app/';
@@ -76,22 +77,46 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'start.html'));
 }
 
+// La página puede preguntar qué versión de la app es (se muestra en el menú de tu perfil).
+ipcMain.on('ph-version', e => { e.returnValue = app.getVersion(); });
+
+// Registro de las actualizaciones (para saber qué pasó si algo falla): ~/.config/PanaHaus/actualizacion.log
+function log(msg) {
+  try {
+    const f = path.join(app.getPath('userData'), 'actualizacion.log');
+    if (fs.existsSync(f) && fs.statSync(f).size > 200000) fs.renameSync(f, f + '.old');
+    fs.appendFileSync(f, `${new Date().toISOString()} v${app.getVersion()} ${msg}\n`);
+  } catch {}
+}
+
 app.whenReady().then(() => {
   createWindow();
-  // Busca una versión nueva al abrir: la baja y se reinicia sola.
+  log('abrió (AppImage: ' + (process.env.APPIMAGE || 'no') + ')');
+  // Busca una versión nueva al abrir: la baja mostrando la casita, cierra la app y la reabre ya actualizada.
+  autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
-  // Hay versión nueva: muestra la pantalla de "Actualizando" con el avance real de la descarga.
   const say = code => { if (win && !win.isDestroyed()) win.webContents.executeJavaScript('try{' + code + '}catch(e){}').catch(() => {}); };
+  autoUpdater.on('checking-for-update', () => log('buscando actualización'));
+  autoUpdater.on('update-not-available', i => log('no hay versión nueva (última: ' + (i && i.version) + ')'));
   autoUpdater.on('update-available', info => {
+    log('hay versión nueva: ' + info.version);
     updating = true;
     win.loadFile(path.join(__dirname, 'update.html')).then(() => say('setVersion(' + JSON.stringify(String(info.version)) + ')')).catch(() => {});
   });
   autoUpdater.on('download-progress', p => say('setProgress(' + Math.min(95, Math.round(p.percent || 0)) + ')'));
-  autoUpdater.on('update-downloaded', () => {
+  autoUpdater.on('update-downloaded', info => {
+    log('descargada ' + (info && info.version) + ', instalando');
     say("setProgress(100); setStep('¡Listo! Reabriendo PanaHaus…')");
-    setTimeout(() => autoUpdater.quitAndInstall(true, true), 2200);
+    setTimeout(() => {
+      // Igual que en Windows: soltar el "ya está abierta" antes de reabrir, así la versión nueva no se cierra al arrancar.
+      try { app.releaseSingleInstanceLock(); } catch {}
+      autoUpdater.quitAndInstall(true, true);
+    }, 2200);
   });
-  autoUpdater.on('error', () => { if (updating) { updating = false; win.loadFile(path.join(__dirname, 'start.html')); } });
-  autoUpdater.checkForUpdates().catch(() => {});
+  autoUpdater.on('error', err => {
+    log('error: ' + (err && (err.stack || err.message) || err));
+    if (updating) { updating = false; win.loadFile(path.join(__dirname, 'start.html')); }
+  });
+  autoUpdater.checkForUpdates().catch(err => log('no se pudo buscar: ' + (err && err.message)));
 });
 app.on('window-all-closed', () => app.quit());
