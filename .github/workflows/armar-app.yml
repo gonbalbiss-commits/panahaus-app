@@ -1,6 +1,9 @@
-# Arma la app de PanaHaus para Windows y Linux en los servidores de GitHub
-# y la publica en "Releases" (de ahí se descarga y de ahí se actualiza sola).
+# Arma la app de PanaHaus en los servidores de GitHub y la publica en "Releases"
+# (de ahí se descarga y de ahí se actualiza sola).
+# - Windows: Tauri (liviana, usa el motor de Edge que ya trae Windows).
+# - Linux: Electron (trae su propio motor, así funcionan llamadas, cámara y pantalla).
 # Se corre a mano: pestaña Actions → "Armar la app de PC" → Run workflow.
+# Para una versión nueva: cambiá "version" en src-tauri/tauri.conf.json (y en src-tauri/Cargo.toml).
 name: Armar la app de PC
 
 on:
@@ -10,39 +13,40 @@ permissions:
   contents: write
 
 jobs:
-  armar:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: windows-latest
-          - platform: ubuntu-22.04
-    runs-on: ${{ matrix.platform }}
+  # Crea el lanzamiento antes, así Windows y Linux no chocan al crearlo a la vez.
+  lanzamiento:
+    name: Crear lanzamiento
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Herramientas de Linux
-        if: matrix.platform == 'ubuntu-22.04'
+      - id: ver
+        run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Crear si no existe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VER: ${{ steps.ver.outputs.version }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          gh release view "v$VER" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "v$VER" -R "$GITHUB_REPOSITORY" --title "PanaHaus v$VER" --notes "Windows: bajá el archivo que termina en \"-setup.exe\". Linux: bajá el \".AppImage\" (se actualiza solo)."
 
+  windows:
+    name: Windows
+    needs: lanzamiento
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-
       - uses: dtolnay/rust-toolchain@stable
-
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-
       - name: Instalar Tauri
         run: npm install
-
       - name: Íconos
         run: npx tauri icon app-icon.png
-
       - name: Armar y publicar
         uses: tauri-apps/tauri-action@v0
         env:
@@ -52,8 +56,31 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: 'PanaHaus v__VERSION__'
-          releaseBody: |
-            Windows: bajá el archivo que termina en "-setup.exe" e instalalo.
-            Linux: bajá el ".AppImage" (se actualiza solo) o el ".deb".
           releaseDraft: false
           prerelease: false
+          args: --bundles nsis
+
+  linux:
+    name: Linux
+    needs: lanzamiento
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Versión e ícono
+        run: |
+          npm pkg set version=${{ needs.lanzamiento.outputs.version }}
+          mkdir -p build && cp ../app-icon.png build/icon.png
+      - name: Instalar
+        run: npm install
+      - name: Armar
+        run: npm run armar
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "v${{ needs.lanzamiento.outputs.version }}" dist/*.AppImage dist/latest-linux.yml -R "$GITHUB_REPOSITORY" --clobber
