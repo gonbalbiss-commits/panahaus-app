@@ -1,6 +1,6 @@
 [package]
 name = "panahaus"
-version = "1.0.1"
+version = "1.0.2"
 description = "PanaHaus para PC"
 edition = "2021"
 
