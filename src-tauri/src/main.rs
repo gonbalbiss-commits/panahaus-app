@@ -6,7 +6,7 @@
 //
 // Seguridad:
 // - La ventana SOLO puede mostrar tu PanaHaus y sus pantallas propias. Cualquier otro link se abre en el navegador.
-// - La página no tiene ningún acceso a la compu (no se le da ningún permiso de Tauri).
+// - La página solo puede pedirle a la compu una cosa: mostrar avisos de Windows (capabilities/notificaciones.json).
 // - Cada actualización tiene que venir firmada con tu clave: si no, se descarta.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -53,6 +53,21 @@ const INIT_SCRIPT: &str = r#"
   }, true);
   const open = window.open.bind(window);
   window.open = (href, ...rest) => { const u = ext(href); if (u) { location.href = u; return null; } return open(href, ...rest); };
+  // Avisos: el motor de Edge dentro de la app no muestra los avisos de la página, así que se mandan
+  // como avisos de Windows (lo único que la página puede pedirle a la compu).
+  if (location.host === 'panahaus-production.up.railway.app' && window.__TAURI_INTERNALS__) {
+    const invoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
+    class PanaNotification {
+      constructor(title, opts = {}) {
+        this.title = String(title || ''); this.body = String(opts.body || ''); this.onclick = null;
+        invoke('plugin:notification|notify', { options: { title: this.title, body: this.body } }).catch(() => {});
+      }
+      close() {}
+      static get permission() { return 'granted'; }
+      static requestPermission(cb) { if (typeof cb === 'function') cb('granted'); return Promise.resolve('granted'); }
+    }
+    try { Object.defineProperty(window, 'Notification', { value: PanaNotification, configurable: true, writable: true }); } catch {}
+  }
 })();
 "#;
 
@@ -72,6 +87,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // Versión de la app (se muestra en el menú de tu perfil).

@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "notificaciones",
+  "description": "Lo único que la página de PanaHaus puede pedirle a la compu: mostrar avisos de Windows.",
+  "windows": ["main"],
+  "remote": { "urls": ["https://panahaus-production.up.railway.app/*"] },
+  "permissions": ["notification:default"]
+}
