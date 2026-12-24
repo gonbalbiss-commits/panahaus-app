@@ -25,21 +25,32 @@ const UPDATE_PS1: &str = r#"
 param([int]$AppPid, [string]$Setup)
 $log = Join-Path $env:TEMP 'PanaHaus-actualizacion.log'
 function L($m) { Add-Content -Path $log -Value ((Get-Date -Format s) + ' ' + $m) }
-L "esperando que cierre PanaHaus (pid $AppPid)"
-try { Wait-Process -Id $AppPid -Timeout 30 -ErrorAction Stop } catch {}
-$t = 0
-while ((Get-Process -Name PanaHaus -ErrorAction SilentlyContinue) -and $t -lt 30) { Start-Sleep 1; $t++ }
-Get-Process -Name PanaHaus -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep 2
-L 'instalando'
-$p = Start-Process -FilePath $Setup -ArgumentList '/P','/R' -Wait -PassThru
-L ("resultado " + $p.ExitCode)
-if ($p.ExitCode -ne 0) {
-  Start-Sleep 3
-  L 'reintentando con el instalador visible'
-  $p = Start-Process -FilePath $Setup -ArgumentList '/R' -Wait -PassThru
-  L ("resultado " + $p.ExitCode)
+function Quedan { @(Get-CimInstance Win32_Process -Filter "Name='panahaus.exe'" -ErrorAction SilentlyContinue) }
+function Cerrar {
+  for ($i = 0; $i -lt 20; $i++) {
+    $q = Quedan
+    if (-not $q.Count) { return $true }
+    if ($i -eq 0 -or $i -eq 10) { foreach ($x in $q) { L ('  sigue abierta: pid ' + $x.ProcessId + ' ' + $x.ExecutablePath) } }
+    & taskkill.exe /F /T /IM panahaus.exe 2>$null | Out-Null
+    Start-Sleep -Milliseconds 700
+  }
+  return (-not (Quedan).Count)
 }
+L ('--- actualizando (pid ' + $AppPid + ')')
+try { Wait-Process -Id $AppPid -Timeout 10 -ErrorAction Stop } catch {}
+for ($n = 1; $n -le 3; $n++) {
+  $ok = Cerrar
+  L ('intento ' + $n + ': PanaHaus cerrada = ' + $ok)
+  Start-Sleep 1
+  $p = Start-Process -FilePath $Setup -ArgumentList '/P','/R' -Wait -PassThru
+  L ('resultado ' + $p.ExitCode)
+  if ($p.ExitCode -eq 0) { L 'listo'; exit 0 }
+  foreach ($x in Quedan) { L ('  abierta al fallar: pid ' + $x.ProcessId + ' ' + $x.ExecutablePath) }
+  Start-Sleep 2
+}
+L 'no se pudo: se muestra el instalador'
+Cerrar | Out-Null
+Start-Process -FilePath $Setup -ArgumentList '/R'
 "#;
 
 const INIT_SCRIPT: &str = r#"
@@ -170,7 +181,9 @@ async fn check_update(app: tauri::AppHandle) -> Result<(), Box<dyn std::error::E
             .arg(&path)
             .creation_flags(0x0800_0000) // sin ventana negra
             .spawn()?;
-        app.exit(0);
+        // Se cierra de golpe (app.exit a veces dejaba la ventana abierta y el instalador no podía seguir).
+        let _ = &app;
+        std::process::exit(0);
     }
     #[cfg(not(windows))]
     {
