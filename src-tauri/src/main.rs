@@ -60,15 +60,32 @@ public static class PanaRM {
 try { Add-Type -TypeDefinition $rm -ErrorAction Stop } catch { L ('sin Restart Manager: ' + $_) }
 $exe = if ($Exe) { $Exe } else { Join-Path $env:LOCALAPPDATA 'PanaHaus\panahaus.exe' }
 function Libre {
-  for ($i = 0; $i -lt 60; $i++) {
+  for ($i = 0; $i -lt 8; $i++) {
     $w = ''
     try { $w = [PanaRM]::Who($exe) } catch { return }
     if (-not $w) { if ($i) { L ('  liberado despues de ' + $i + ' s') }; return }
-    if ($i -eq 0 -or $i % 10 -eq 0) { L ('  panahaus.exe tomado por: ' + $w) }
+    if ($i -eq 0) { L ('  panahaus.exe tomado por: ' + $w) }
     Start-Sleep 1
   }
-  L '  sigue tomado despues de 60 s'
+  # Algunos antivirus (por ejemplo McAfee) lo tienen tomado todo el tiempo. Windows igual deja
+  # cambiarle el nombre: asi el instalador ya no lo ve tomado y pone el nuevo en su lugar.
+  try {
+    $viejo = $exe + '.viejo-' + (Get-Date -Format 'yyyyMMddHHmmss')
+    Rename-Item -LiteralPath $exe -NewName (Split-Path $viejo -Leaf) -ErrorAction Stop
+    $script:renombrado = $viejo
+    L ('  sigue tomado: se renombro a ' + (Split-Path $viejo -Leaf))
+  } catch { L ('  no se pudo renombrar: ' + $_.Exception.Message) }
 }
+function Volver {
+  # Si no se pudo instalar, se deja el programa viejo como estaba.
+  if ($script:renombrado -and -not (Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $script:renombrado)) {
+    try { Rename-Item -LiteralPath $script:renombrado -NewName (Split-Path $exe -Leaf) -ErrorAction Stop; L '  se volvio a poner el programa viejo' } catch {}
+  }
+  $script:renombrado = $null
+}
+# Limpieza de versiones viejas que quedaron renombradas en actualizaciones anteriores.
+Get-ChildItem -Path (Split-Path $exe) -Filter 'panahaus.exe.viejo*' -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+$script:renombrado = $null
 L ('--- actualizando (pid ' + $AppPid + ')')
 try { Wait-Process -Id $AppPid -Timeout 10 -ErrorAction Stop } catch {}
 for ($n = 1; $n -le 3; $n++) {
@@ -79,6 +96,7 @@ for ($n = 1; $n -le 3; $n++) {
   L ('resultado ' + $p.ExitCode)
   if ($p.ExitCode -eq 0) { L 'listo'; exit 0 }
   foreach ($x in Quedan) { L ('  abierta al fallar: pid ' + $x.ProcessId + ' ' + $x.ExecutablePath) }
+  Volver
   Start-Sleep 2
 }
 L 'no se pudo: se muestra el instalador'
