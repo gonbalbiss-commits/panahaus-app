@@ -19,6 +19,13 @@
   .foot { display: flex; justify-content: space-between; margin-top: 10px; font-size: 13px; color: #AFA9EC; gap: 10px; flex-wrap: wrap; }
   .foot b { color: #EEEDFE; }
   .hidden { display: none !important; }
+  /* Servidor caído (con internet): la casita con el rayo */
+  #down { position: fixed; inset: 0; background: #22101a; }
+  #down canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; background: none; cursor: default; }
+  .dn-txt { position: absolute; left: 0; right: 0; text-align: center; color: #F4F3FF; padding: 0 20px; }
+  .dn-tag { display: inline-block; font-size: 13px; font-weight: 800; letter-spacing: .16em; padding: 6px 14px; border-radius: 99px; color: #E77FB3; background: rgba(231,127,179,.2); }
+  .dn-txt h2 { margin: 14px 0 8px; font-size: clamp(28px, 4vw, 46px); font-weight: 800; }
+  .dn-txt p { margin: 0; color: #d6d3f2; font-size: clamp(15px, 1.5vw, 19px); }
 </style></head>
 <body>
 <div class="wrap">
@@ -44,7 +51,9 @@
     </div>
   </div>
 </div>
+<div id="down" class="hidden"><canvas id="down-cv"></canvas><div id="dn-txt" class="dn-txt"><span class="dn-tag">PROBLEMAS TÉCNICOS</span><h2>Se nos cortó la luz</h2><p>Algo falló y ya lo estamos revisando. Perdón por la molestia.</p></div></div>
 <script src="offline-game.js"></script>
+<script src="closure.js"></script>
 <script>
   // Se fija si PanaHaus responde. Si responde, entra; si no, muestra el juego y reintenta cada 5 segundos.
   const HOME = 'https://panahaus-production.up.railway.app/';
@@ -70,6 +79,9 @@
       } else location.replace(HOME);
       return;
     }
+    // Hay internet pero PanaHaus no responde: es el servidor, no tu conexión.
+    if (navigator.onLine) { showDown(); wait = 8; return; }
+    hideDown();
     if (!game) {
       $('splash').classList.add('hidden');
       $('off').classList.remove('hidden');
@@ -77,7 +89,30 @@
     }
     wait = 5;
   }
+  let down = false, t0 = 0;
+  function showDown() {
+    $('splash').classList.add('hidden'); $('off').classList.add('hidden');
+    if (down) return;
+    down = true; t0 = performance.now(); $('down').classList.remove('hidden');
+    const cv = $('down-cv'), g = cv.getContext('2d'), P = window.PanaClosure;
+    const loop = now => {
+      if (!down) return;
+      const r = devicePixelRatio || 1, w = Math.round(cv.clientWidth * r), hh = Math.round(cv.clientHeight * r);
+      if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
+      const k = P.SKY.err, s2 = Math.min(Math.max(w / P.W, hh / P.H), hh / P.H * 1.05);
+      const ox = (w - P.W * s2) / 2, oy = hh * .5 - P.GROUND * s2 + 40 * s2;
+      g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = k[0]; g.fillRect(0, 0, w, hh);
+      g.fillStyle = k[2]; g.fillRect(0, oy + P.GROUND * s2, w, hh);
+      g.setTransform(s2, 0, 0, s2, ox, oy);
+      P.draw(g, now - t0, 'err');
+      $('dn-txt').style.top = Math.round((oy + (P.GROUND + 32) * s2) / r) + 'px';
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+  function hideDown() { down = false; $('down').classList.add('hidden'); }
   setInterval(() => {
+    if (down && !busy) { if (--wait <= 0) check(); return; }
     if (!game || busy) return;
     wait--;
     if (wait <= 0) check(); else $('sub').textContent = `Revisá tu internet. Reintentando en ${wait} s…`;
