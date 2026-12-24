@@ -22,7 +22,7 @@ const LOCAL: &str = "http://tauri.localhost/";
 // - los links a otros sitios (YouTube, Tenor…) se mandan al navegador en vez de abrirse adentro.
 #[cfg(windows)]
 const UPDATE_PS1: &str = r#"
-param([int]$AppPid, [string]$Setup)
+param([int]$AppPid, [string]$Setup, [string]$Exe)
 $log = Join-Path $env:TEMP 'PanaHaus-actualizacion.log'
 function L($m) { Add-Content -Path $log -Value ((Get-Date -Format s) + ' ' + $m) }
 function Quedan { @(Get-CimInstance Win32_Process -Filter "Name='panahaus.exe'" -ErrorAction SilentlyContinue) }
@@ -36,12 +36,45 @@ function Cerrar {
   }
   return (-not (Quedan).Count)
 }
+# Windows (antivirus o servicios del sistema) a veces deja tomado panahaus.exe unos segundos despues de cerrarse.
+# El instalador lo ve como 'Permisos insuficientes', asi que se espera a que nadie lo tenga tomado.
+$rm = @'
+using System; using System.Runtime.InteropServices;
+public static class PanaRM {
+  [StructLayout(LayoutKind.Sequential)] struct UP { public int pid; public System.Runtime.InteropServices.ComTypes.FILETIME t; }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct PI { public UP p; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string app; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string svc; public int type; public uint st; public uint sess; [MarshalAs(UnmanagedType.Bool)] public bool rs; }
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint h, int f, string k);
+  [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint h);
+  [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint h, uint n, string[] f, uint a, IntPtr b, uint c, string[] d);
+  [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint h, out uint need, ref uint n, [In, Out] PI[] i, ref uint r);
+  public static string Who(string path) {
+    uint h; if (RmStartSession(out h, 0, Guid.NewGuid().ToString()) != 0) return "";
+    try { RmRegisterResources(h, 1, new[] { path }, 0, IntPtr.Zero, 0, null);
+      uint need = 0, n = 0, r = 0; RmGetList(h, out need, ref n, null, ref r);
+      if (need == 0) return "";
+      var i = new PI[need]; n = need; RmGetList(h, out need, ref n, i, ref r);
+      var s = ""; foreach (var x in i) s += x.app + " (pid " + x.p.pid + (x.svc != "" ? ", servicio " + x.svc : "") + ") ";
+      return s == "" ? "?" : s;
+    } finally { RmEndSession(h); } } }
+'@
+try { Add-Type -TypeDefinition $rm -ErrorAction Stop } catch { L ('sin Restart Manager: ' + $_) }
+$exe = if ($Exe) { $Exe } else { Join-Path $env:LOCALAPPDATA 'PanaHaus\panahaus.exe' }
+function Libre {
+  for ($i = 0; $i -lt 60; $i++) {
+    $w = ''
+    try { $w = [PanaRM]::Who($exe) } catch { return }
+    if (-not $w) { if ($i) { L ('  liberado despues de ' + $i + ' s') }; return }
+    if ($i -eq 0 -or $i % 10 -eq 0) { L ('  panahaus.exe tomado por: ' + $w) }
+    Start-Sleep 1
+  }
+  L '  sigue tomado despues de 60 s'
+}
 L ('--- actualizando (pid ' + $AppPid + ')')
 try { Wait-Process -Id $AppPid -Timeout 10 -ErrorAction Stop } catch {}
 for ($n = 1; $n -le 3; $n++) {
   $ok = Cerrar
   L ('intento ' + $n + ': PanaHaus cerrada = ' + $ok)
-  Start-Sleep 1
+  Libre
   $p = Start-Process -FilePath $Setup -ArgumentList '/P','/R' -Wait -PassThru
   L ('resultado ' + $p.ExitCode)
   if ($p.ExitCode -eq 0) { L 'listo'; exit 0 }
@@ -179,6 +212,7 @@ async fn check_update(app: tauri::AppHandle) -> Result<(), Box<dyn std::error::E
             .arg(&script)
             .arg(std::process::id().to_string())
             .arg(&path)
+            .arg(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
             .creation_flags(0x0800_0000) // sin ventana negra
             .spawn()?;
         // Se cierra de golpe (app.exit a veces dejaba la ventana abierta y el instalador no podía seguir).
